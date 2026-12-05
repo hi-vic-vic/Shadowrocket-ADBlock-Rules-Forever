@@ -20,7 +20,7 @@
       "domain_keyword_excluded": 278
     },
     "anti_ad_surge2": {
-      "domain_suffix": 100562,
+      "domain_suffix": 101200,
       "domain_exact": 0,
       "invalid": 0,
       "unsafe_suffix": 0,
@@ -44,8 +44,8 @@
     }
   },
   "dedupe": {
-    "duplicate_suffix": 81197,
-    "covered_by_parent_suffix": 2606,
+    "duplicate_suffix": 81161,
+    "covered_by_parent_suffix": 2610,
     "duplicate_exact": 0,
     "exact_covered_by_suffix": 1955,
     "ip": {
@@ -61,17 +61,17 @@
     }
   },
   "final": {
-    "domain_suffix": 290715,
+    "domain_suffix": 291385,
     "domain_exact": 14481,
-    "domain_total": 305196,
+    "domain_total": 305866,
     "ip": 486,
     "url_regex": 12,
     "user_keyword": 0,
     "allow_exceptions": 0,
     "keyword_excluded": 278,
     "domains_first_added_by": {
-      "blackmatrix7": 288185,
-      "anti_ad": 17011,
+      "blackmatrix7": 288182,
+      "anti_ad": 17684,
       "extra_block": 0
     }
   },
