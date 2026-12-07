@@ -5,6 +5,8 @@
 - **黑名单规则 + 去广告**：不确定的网站直连，被墙的走代理
 - **白名单规则 + 去广告**：不确定的网站走代理，top500 里可直连的网站和中国网站直连
 
+Google 的域名在两份配置里都走代理，包括 `google.cn`、`googleapis.cn`、YouTube、Gmail 和 gstatic。广告域名（例如 doubleclick）仍然拒绝。每天合并时会重新套上这组规则。
+
 代理和直连规则每天从上游 `release` 分支的 `sr_top500_banlist_ad.conf`、`sr_top500_whitelist_ad.conf` 原样取来。上游自带的内联广告段会被去掉，换成下面这份合并名单。
 
 广告来源只有：

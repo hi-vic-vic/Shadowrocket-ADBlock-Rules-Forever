@@ -11,6 +11,11 @@ and sr_top500_whitelist_ad.conf on johnshall's release branch are only
 skeletons: their proxy/direct rules are kept, and their inline Reject
 section is replaced with DOMAIN-SET / RULE-SET references.
 
+Google hostnames are then forced to Proxy in both configs. gvt1/gvt2 are
+placed before the ad REJECT block; every other Google rule is placed after
+that block and before any DIRECT rule, including DOMAIN-SUFFIX,cn and
+GEOIP,CN. Ad REJECT rules therefore still win.
+
 Outputs:
   - sr_top500_banlist_ad.conf    blacklist proxy rules + DOMAIN-SET/RULE-SET ads
   - sr_top500_whitelist_ad.conf  whitelist direct/proxy rules + DOMAIN-SET/RULE-SET ads
@@ -106,6 +111,77 @@ REJECT_RE = re.compile(
 )
 BEGIN_MARK = "# BEGIN merged adblock"
 END_MARK = "# END merged adblock"
+GOOGLE_PRELUDE_BEGIN = "# BEGIN google proxy prelude"
+GOOGLE_PRELUDE_END = "# END google proxy prelude"
+GOOGLE_BEGIN = "# BEGIN google proxy"
+GOOGLE_END = "# END google proxy"
+
+# gvt1/gvt2 are Google update/download domains. The merged ad list contains
+# .gvt2.com and .gvt1-cn.com, so these rules must be above DOMAIN-SET.
+GOOGLE_PRELUDE_RULES = (
+    "DOMAIN-SUFFIX,gvt1.com,Proxy",
+    "DOMAIN-SUFFIX,gvt2.com,Proxy",
+    "DOMAIN-SUFFIX,gvt1-cn.com,Proxy",
+)
+
+# DOMAIN-KEYWORD,google covers google.com, country TLDs, google.cn,
+# googleapis, googleapis.cn, googleusercontent, googlevideo and googlemail.
+# The suffixes below are Google properties that keyword does not contain.
+GOOGLE_PROXY_RULES = (
+    "DOMAIN-KEYWORD,google,Proxy",
+    "DOMAIN-SUFFIX,google.cn,Proxy",
+    "DOMAIN-SUFFIX,g.cn,Proxy",
+    "DOMAIN-SUFFIX,googleapis.cn,Proxy",
+    "DOMAIN-SUFFIX,gstatic.com,Proxy",
+    "DOMAIN-SUFFIX,gstatic.cn,Proxy",
+    "DOMAIN-SUFFIX,ggpht.com,Proxy",
+    "DOMAIN-KEYWORD,youtube,Proxy",
+    "DOMAIN-SUFFIX,youtu.be,Proxy",
+    "DOMAIN-SUFFIX,ytimg.com,Proxy",
+    "DOMAIN-SUFFIX,gmail.com,Proxy",
+    "DOMAIN-SUFFIX,forms.gle,Proxy",
+    "DOMAIN-SUFFIX,g.co,Proxy",
+    "DOMAIN-SUFFIX,goo.gl,Proxy",
+    "DOMAIN-SUFFIX,1e100.net,Proxy",
+    "DOMAIN-SUFFIX,recaptcha.net,Proxy",
+)
+
+GOOGLE_EXACT_SUFFIXES = (
+    "gstatic.com",
+    "ggpht.com",
+    "gmail.com",
+    "googlemail.com",
+    "youtube.com",
+    "youtube-nocookie.com",
+    "youtu.be",
+    "ytimg.com",
+    "gvt1.com",
+    "gvt2.com",
+    "gvt1-cn.com",
+    "forms.gle",
+    "g.co",
+    "goo.gl",
+    "1e100.net",
+    "recaptcha.net",
+    "recaptcha.com",
+    "google.cn",
+    "g.cn",
+    "googleapis.cn",
+    "gstatic.cn",
+    "googleapis.com",
+    "googleusercontent.com",
+    "googlevideo.com",
+    "google.com",
+    "blog.google",
+    "withgoogle.com",
+)
+GOOGLE_KEYWORDS = {"google", "goog", "youtube", "gmail", "gstatic", "ggpht"}
+GOOGLE_MARK_BEGIN = {GOOGLE_PRELUDE_BEGIN, GOOGLE_BEGIN}
+GOOGLE_MARK_END = {GOOGLE_PRELUDE_END, GOOGLE_END}
+DIRECT_DOMAIN_RE = re.compile(
+    r"^(?P<kind>DOMAIN-SUFFIX|DOMAIN|DOMAIN-KEYWORD)\s*,\s*(?P<value>[^,\s]+)\s*,\s*(?P<policy>direct)\s*$",
+    re.IGNORECASE,
+)
 POLICY_TAIL_RE = re.compile(
     r",(?:Reject|REJECT|Direct|DIRECT|Proxy|PROXY|no-resolve)\s*$",
     re.IGNORECASE,
@@ -587,15 +663,209 @@ def rebuild_config(text: str, ad_lines: list[str]) -> str:
     return "\n".join(merged).rstrip("\n") + "\n"
 
 
+def host_is_google(value: str) -> bool:
+    """True when a DOMAIN / DOMAIN-SUFFIX payload is a Google hostname."""
+    host = value.strip().lower().rstrip(".")
+    if host.startswith("*."):
+        host = host[2:]
+    labels = [label for label in host.split(".") if label]
+    if not labels:
+        return False
+    if any(
+        label == "google"
+        or label.startswith("google")
+        or label in {"gmail", "gstatic", "ggpht", "youtube", "ytimg", "recaptcha"}
+        or label.startswith("gvt1")
+        or label.startswith("gvt2")
+        or label.startswith("youtube")
+        for label in labels
+    ):
+        return True
+    return any(host == suffix or host.endswith("." + suffix) for suffix in GOOGLE_EXACT_SUFFIXES)
+
+
+def rule_is_google_direct(line: str) -> bool:
+    match = DIRECT_DOMAIN_RE.match(line.strip())
+    if match is None:
+        return False
+    kind = match.group("kind").upper()
+    value = match.group("value").strip().lower()
+    if kind == "DOMAIN-KEYWORD":
+        return value in GOOGLE_KEYWORDS
+    return host_is_google(value)
+
+
+def flip_google_direct_line(line: str) -> str:
+    if not rule_is_google_direct(line):
+        return line
+    return re.sub(r"(?i)direct\s*$", "Proxy", line.rstrip())
+
+
+def _marked_block(begin: str, end: str, comment: str, rules: tuple[str, ...]) -> list[str]:
+    return [begin, comment, *rules, end]
+
+
+def google_prelude_block() -> list[str]:
+    return _marked_block(
+        GOOGLE_PRELUDE_BEGIN,
+        GOOGLE_PRELUDE_END,
+        "# gvt1/gvt2 是 Google 更新与下载域名。广告名单含 .gvt2.com / .gvt1-cn.com，故放在拒绝规则之前。",
+        GOOGLE_PRELUDE_RULES,
+    )
+
+
+def google_proxy_block() -> list[str]:
+    return _marked_block(
+        GOOGLE_BEGIN,
+        GOOGLE_END,
+        "# Google 服务统一走代理（含 google.cn、googleapis.cn、YouTube、Gmail、gstatic）。位于广告拒绝之后、直连与 GEOIP,CN 之前。",
+        GOOGLE_PROXY_RULES,
+    )
+
+
+def strip_marked_block(lines: list[str], begin: str, end: str) -> list[str]:
+    kept: list[str] = []
+    index = 0
+    found = False
+    while index < len(lines):
+        if lines[index].strip() == begin:
+            found = True
+            while index < len(lines) and lines[index].strip() != end:
+                index += 1
+            if index >= len(lines):
+                raise SystemExit(f"找到 {begin}，但没有结束标记")
+            index += 1
+            continue
+        kept.append(lines[index])
+        index += 1
+    if lines and not found and any(line.strip() == end for line in lines):
+        raise SystemExit(f"找到 {end}，但没有开始标记")
+    return kept
+
+
+def _marker_index(lines: list[str], marker: str) -> int:
+    matches = [index for index, line in enumerate(lines) if line.strip() == marker]
+    if len(matches) != 1:
+        raise SystemExit(f"{marker} 出现 {len(matches)} 次，无法插入 Google 规则")
+    return matches[0]
+
+
+def force_google_proxy(text: str) -> str:
+    """Proxy Google hostnames without overriding the ad REJECT block.
+
+    gvt rules are inserted above the ad block. Everything else is inserted
+    below it, which is also above DOMAIN-SUFFIX,cn / GEOIP,CN / other DIRECT
+    rules. Existing Google DIRECT rules are rewritten to Proxy.
+    """
+    lines = text.splitlines()
+    lines = strip_marked_block(lines, GOOGLE_PRELUDE_BEGIN, GOOGLE_PRELUDE_END)
+    lines = strip_marked_block(lines, GOOGLE_BEGIN, GOOGLE_END)
+    lines = [flip_google_direct_line(line) for line in lines]
+    begin = _marker_index(lines, BEGIN_MARK)
+    lines = lines[:begin] + google_prelude_block() + lines[begin:]
+    end = _marker_index(lines, END_MARK)
+    lines = lines[: end + 1] + google_proxy_block() + lines[end + 1 :]
+    return "\n".join(lines).rstrip("\n") + "\n"
+
+
+def assert_google_layout(name: str, text: str) -> None:
+    lines = text.splitlines()
+    prelude = _marker_index(lines, GOOGLE_PRELUDE_BEGIN)
+    prelude_end = _marker_index(lines, GOOGLE_PRELUDE_END)
+    ad_begin = _marker_index(lines, BEGIN_MARK)
+    ad_end = _marker_index(lines, END_MARK)
+    proxy = _marker_index(lines, GOOGLE_BEGIN)
+    proxy_end = _marker_index(lines, GOOGLE_END)
+    if not (prelude < prelude_end < ad_begin < ad_end < proxy < proxy_end):
+        raise SystemExit(f"{name} 的 Google 规则没有夹住广告段")
+    prelude_body = lines[prelude + 1 : prelude_end]
+    proxy_body = lines[proxy + 1 : proxy_end]
+    for rule in GOOGLE_PRELUDE_RULES:
+        if rule not in prelude_body:
+            raise SystemExit(f"{name} 缺少 {rule}")
+    for rule in GOOGLE_PROXY_RULES:
+        if rule not in proxy_body:
+            raise SystemExit(f"{name} 缺少 {rule}")
+    saw_final = False
+    for index, line in enumerate(lines):
+        stripped = line.strip()
+        if stripped in {"GEOIP,CN,DIRECT", "DOMAIN-SUFFIX,cn,DIRECT"} or stripped.upper().startswith("FINAL,"):
+            if index < proxy_end:
+                raise SystemExit(f"{name} 的 Google 代理规则没有排在直连兜底之前: {stripped}")
+        if stripped.upper().startswith("FINAL,"):
+            saw_final = True
+    if not saw_final:
+        raise SystemExit(f"{name} 缺少 FINAL")
+    leaked = [line.strip() for line in lines if rule_is_google_direct(line)]
+    if leaked:
+        raise SystemExit(f"{name} 仍有 Google 直连规则: {leaked[:8]}")
+
+
+def _policy_name(raw: str) -> str:
+    return raw.strip().upper()
+
+
+def _suffix_hit(host: str, suffixes: set[str]) -> bool:
+    labels = host.split(".")
+    for index in range(len(labels)):
+        if ".".join(labels[index:]) in suffixes:
+            return True
+    return False
+
+
+def first_policy(
+    text: str,
+    host: str,
+    *,
+    ad_suffixes: set[str] | None = None,
+    ad_exact: set[str] | None = None,
+    assume_cn_ip: bool = False,
+) -> str:
+    """First matching Shadowrocket policy for a hostname. IP rules are skipped."""
+    host = host.strip().lower().rstrip(".")
+    suffixes = {item.lower() for item in (ad_suffixes or set())}
+    exact = {item.lower() for item in (ad_exact or set())}
+    for raw in text.splitlines():
+        line = raw.strip()
+        if not line or line.startswith("#") or line.startswith("["):
+            continue
+        if line.upper().startswith("FINAL,"):
+            return _policy_name(line.split(",", 1)[1])
+        kind, _, rest = line.partition(",")
+        kind = kind.strip().upper()
+        if kind in {"DOMAIN-SUFFIX", "DOMAIN", "DOMAIN-KEYWORD"}:
+            value, _, tail = rest.partition(",")
+            value = value.strip().lower()
+            policy = tail.split(",", 1)[0].strip()
+            matched = False
+            if kind == "DOMAIN-SUFFIX":
+                matched = host == value or host.endswith("." + value)
+            elif kind == "DOMAIN":
+                matched = host == value
+            else:
+                matched = value in host
+            if matched:
+                return _policy_name(policy)
+        elif kind == "DOMAIN-SET":
+            _url, _, policy = rest.rpartition(",")
+            if host in exact or _suffix_hit(host, suffixes):
+                return _policy_name(policy)
+        elif kind == "GEOIP":
+            value, _, policy = rest.partition(",")
+            if assume_cn_ip and value.strip().upper() == "CN":
+                return _policy_name(policy)
+    raise AssertionError(f"没有匹配到策略: {host}")
+
+
 def significant_rules(lines: list[str]) -> list[str]:
     kept: list[str] = []
     skipping = False
     for line in lines:
         text = line.strip()
-        if text == BEGIN_MARK:
+        if text == BEGIN_MARK or text in GOOGLE_MARK_BEGIN:
             skipping = True
             continue
-        if text == END_MARK:
+        if text == END_MARK or text in GOOGLE_MARK_END:
             skipping = False
             continue
         if skipping or not text or text.startswith("#") or text.startswith("["):
@@ -608,6 +878,11 @@ def significant_rules(lines: list[str]) -> list[str]:
             continue
         kept.append(text)
     return kept
+
+
+def equivalent_upstream_rules(lines: list[str]) -> list[str]:
+    """Upstream rules, with Google DIRECT normalized to Proxy and our block removed."""
+    return [flip_google_direct_line(rule).strip() for rule in significant_rules(lines)]
 
 
 def write_text(path: Path, text: str) -> None:
@@ -816,7 +1091,7 @@ def build(loaded: dict[str, tuple[str, str]]) -> dict:
             "url_regex": "只保留能锚定到具体广告域名的 URL-REGEX。纯路径片段（例如 /\\d+/resolve）丢弃。HTTPS 上的 URL-REGEX 需要 Shadowrocket 的 MITM 才会看得到路径。",
             "ip": "只使用 blackmatrix7 Advertising.list 和自定义额外名单里的 IP。保留全球单播地址，去掉私网、链路本地和 0.0.0.0/8，并删掉被更大网段盖住的小网段。blackmatrix7 的 IP 带 no-resolve。",
             "excluded_local_ads": "不并入 johnshall 的 sr_ad_only.conf，也不并入上游配置里原来的内联广告段。",
-            "config_order": "黑名单与国内外划分：DOMAIN-SET/RULE-SET 放在上游原来的广告段，手工 Proxy 仍在广告之前。白名单：引用放在直连/代理规则之前。",
+            "config_order": "黑名单与国内外划分：DOMAIN-SET/RULE-SET 放在上游原来的广告段，手工 Proxy 仍在广告之前。白名单：引用放在直连/代理规则之前。Google：gvt1/gvt2 在广告段之前，其余 Google 代理规则在广告拒绝之后、任何 DIRECT 与 GEOIP,CN 之前。doubleclick 等广告域名仍拒绝。",
         },
     }
 
@@ -878,19 +1153,27 @@ def write_outputs(suffixes, exact, kept_ips, regexes, user_keywords, excluded_ke
     write_text(DIST / "stats.json", json.dumps(stats, ensure_ascii=False, indent=2) + "\n")
 
 
+def _first_rule_mismatch(left: list[str], right: list[str]) -> str:
+    for index, (before, after) in enumerate(zip(left, right)):
+        if before != after:
+            return f"#{index}: {before} != {after}"
+    return f"条数 {len(left)} != {len(right)}"
+
+
 def write_configs(loaded: dict[str, tuple[str, str]], block: list[str]) -> None:
     for name in AD_CONFIGS:
         original = loaded[name][0]
-        rebuilt = rebuild_config(original, block)
-        before = significant_rules(original.splitlines())
-        after = significant_rules(rebuilt.splitlines())
+        rebuilt = force_google_proxy(rebuild_config(original, block))
+        before = equivalent_upstream_rules(original.splitlines())
+        after = equivalent_upstream_rules(rebuilt.splitlines())
         if before != after:
-            raise SystemExit(f"{name} 的非广告规则被改动了，停止写入")
+            raise SystemExit(f"{name} 的非广告规则被改动了，停止写入 ({_first_rule_mismatch(before, after)})")
         reject_count = sum(1 for line in rebuilt.splitlines() if is_reject_line(line))
         domain_set = f"DOMAIN-SET,{RAW_BASE}/dist/ad-domain.list,REJECT"
         rule_set = f"RULE-SET,{RAW_BASE}/dist/ad-rules.list,REJECT"
         if reject_count != 0 or domain_set not in rebuilt or rule_set not in rebuilt:
             raise SystemExit(f"{name} 广告引用异常: reject={reject_count}")
+        assert_google_layout(name, rebuilt)
         write_text(ROOT / name, rebuilt)
         print(f"写出 {name}: 保留非广告规则 {len(after)} 条")
 
@@ -988,6 +1271,86 @@ def self_test() -> None:
     assert info["kept"] == 2, info
     assert any(str(item["net"]) == "8.8.8.8/32" and item["no_resolve"] is False for item in kept)
     assert any(str(item["net"]) == "1.2.3.0/24" for item in kept)
+
+    sample = "\n".join(
+        [
+            "[Rule]",
+            "# 白名单",
+            BEGIN_MARK,
+            "DOMAIN-SET,https://example.test/dist/ad-domain.list,REJECT",
+            "RULE-SET,https://example.test/dist/ad-rules.list,REJECT",
+            END_MARK,
+            "DOMAIN-SUFFIX,pagead.google.com,Proxy",
+            "DOMAIN-SUFFIX,apple.com,Direct",
+            "DOMAIN-SUFFIX,blog.google,Direct",
+            "DOMAIN-SUFFIX,storage.googleapis.com,Direct",
+            "DOMAIN-SUFFIX,tools.google.com,Direct",
+            "DOMAIN-SUFFIX,forms.gle,Direct",
+            "DOMAIN-SUFFIX,gooyaabitemplates.com,Direct",
+            "DOMAIN-SUFFIX,cn,DIRECT",
+            "GEOIP,CN,DIRECT",
+            "FINAL,PROXY",
+            "",
+        ]
+    )
+    forced = force_google_proxy(sample)
+    assert force_google_proxy(forced) == forced
+    assert_google_layout("sample", forced)
+    assert equivalent_upstream_rules(sample.splitlines()) == equivalent_upstream_rules(forced.splitlines())
+    assert forced.index("DOMAIN-SUFFIX,gvt2.com,Proxy") < forced.index("DOMAIN-SET,")
+    assert forced.index(END_MARK) < forced.index("DOMAIN-KEYWORD,google,Proxy")
+    assert forced.index("DOMAIN-KEYWORD,google,Proxy") < forced.index("DOMAIN-SUFFIX,cn,DIRECT")
+    assert forced.index("DOMAIN-KEYWORD,google,Proxy") < forced.index("GEOIP,CN,DIRECT")
+    assert "DOMAIN-SUFFIX,blog.google,Direct" not in forced
+    assert "DOMAIN-SUFFIX,blog.google,Proxy" in forced
+    assert "DOMAIN-SUFFIX,forms.gle,Proxy" in forced
+    assert "DOMAIN-SUFFIX,storage.googleapis.com,Proxy" in forced
+    assert "DOMAIN-SUFFIX,tools.google.com,Proxy" in forced
+    assert "DOMAIN-SUFFIX,apple.com,Direct" in forced
+    assert "DOMAIN-SUFFIX,gooyaabitemplates.com,Direct" in forced
+    assert "DOMAIN-SUFFIX,cn,DIRECT" in forced
+    assert "doubleclick" not in "\n".join(GOOGLE_PROXY_RULES + GOOGLE_PRELUDE_RULES)
+    ad_suffixes = {
+        "doubleclick.net",
+        "gvt2.com",
+        "gvt1-cn.com",
+        "csi.gstatic.com",
+        "googleads.com",
+        "pagead.google.com",
+        "2mdn.net",
+    }
+    assert first_policy(forced, "www.google.cn", ad_suffixes=ad_suffixes, assume_cn_ip=True) == "PROXY"
+    assert first_policy(forced, "g.cn", ad_suffixes=ad_suffixes, assume_cn_ip=True) == "PROXY"
+    assert first_policy(forced, "www.g.cn", ad_suffixes=ad_suffixes, assume_cn_ip=True) == "PROXY"
+    assert first_policy(forced, "gstatic.cn", ad_suffixes=ad_suffixes, assume_cn_ip=True) == "PROXY"
+    assert first_policy(forced, "googleapis.cn", ad_suffixes=ad_suffixes, assume_cn_ip=True) == "PROXY"
+    assert first_policy(forced, "doubleclick.cn", ad_suffixes=ad_suffixes | {"doubleclick.cn"}) == "REJECT"
+    assert first_policy(forced, "fonts.gstatic.com", ad_suffixes=ad_suffixes) == "PROXY"
+    assert first_policy(forced, "csi.gstatic.com", ad_suffixes=ad_suffixes) == "REJECT"
+    assert first_policy(forced, "gvt2.com", ad_suffixes=ad_suffixes) == "PROXY"
+    assert first_policy(forced, "gvt1.com", ad_suffixes=ad_suffixes) == "PROXY"
+    assert first_policy(forced, "doubleclick.net", ad_suffixes=ad_suffixes) == "REJECT"
+    assert first_policy(forced, "googleads.com", ad_suffixes=ad_suffixes) == "REJECT"
+    assert first_policy(forced, "pagead.google.com", ad_suffixes=ad_suffixes) == "REJECT"
+    assert first_policy(forced, "forms.gle") == "PROXY"
+    assert first_policy(forced, "youtube.co.uk") == "PROXY"
+    assert first_policy(forced, "mail.google.com") == "PROXY"
+    assert first_policy(forced, "apple.com") == "DIRECT"
+    assert first_policy(forced, "gooyaabitemplates.com") == "DIRECT"
+    assert first_policy(forced, "example.cn", assume_cn_ip=True) == "DIRECT"
+    forced_ban = force_google_proxy(rebuilt_ban)
+    assert force_google_proxy(forced_ban) == forced_ban
+    assert_google_layout("ban-sample", forced_ban)
+    assert equivalent_upstream_rules(ban.splitlines()) == equivalent_upstream_rules(forced_ban.splitlines())
+    assert forced_ban.index("# END google proxy") < forced_ban.index("FINAL,direct")
+    assert first_policy(forced_ban, "google.com", ad_suffixes=ad_suffixes) == "PROXY"
+    assert first_policy(forced_ban, "gvt1-cn.com", ad_suffixes=ad_suffixes) == "PROXY"
+    assert first_policy(forced_ban, "doubleclick.net", ad_suffixes=ad_suffixes) == "REJECT"
+    assert first_policy(forced_ban, "unknown.example") == "DIRECT"
+    assert not host_is_google("gooyaabitemplates.com")
+    assert host_is_google("storage.googleapis.com")
+    assert host_is_google("blog.google")
+    assert host_is_google("forms.gle")
     print("self-test ok")
 
 
@@ -1035,9 +1398,162 @@ def bchr_newline() -> int:
     return ord("\n")
 
 
+RULE_SYNTAX_RE = re.compile(
+    r"^(?:DOMAIN-SUFFIX|DOMAIN|DOMAIN-KEYWORD|DOMAIN-SET|RULE-SET|IP-CIDR6?|IP6-CIDR|GEOIP|USER-AGENT|URL-REGEX|PROCESS-NAME|FINAL)\s*,.+$",
+    re.IGNORECASE,
+)
+
+GOOGLE_AUDIT_HOSTS = (
+    "google.com",
+    "www.google.com",
+    "google.cn",
+    "www.google.cn",
+    "g.cn",
+    "www.g.cn",
+    "gstatic.cn",
+    "google.com.hk",
+    "google.co.jp",
+    "googleapis.com",
+    "googleapis.cn",
+    "storage.googleapis.com",
+    "tools.google.com",
+    "blog.google",
+    "gstatic.com",
+    "fonts.gstatic.com",
+    "googleusercontent.com",
+    "googlevideo.com",
+    "ggpht.com",
+    "yt3.ggpht.com",
+    "youtube.com",
+    "youtube.co.uk",
+    "youtube-nocookie.com",
+    "youtu.be",
+    "ytimg.com",
+    "i.ytimg.com",
+    "gmail.com",
+    "mail.google.com",
+    "gvt1.com",
+    "gvt2.com",
+    "beacons4.gvt2.com",
+    "gvt1-cn.com",
+    "forms.gle",
+    "g.co",
+    "goo.gl",
+    "1e100.net",
+    "recaptcha.net",
+    "docs.google.com",
+)
+
+AD_AUDIT_HOSTS = (
+    "doubleclick.net",
+    "doubleclick.cn",
+    "ad.doubleclick.net",
+    "googleads.com",
+    "googleadservices.com",
+    "googlesyndication.com",
+    "google-analytics.com",
+    "pagead.google.com",
+    "ads.google.com",
+    "csi.gstatic.com",
+    "2mdn.net",
+    "adservice.google.com",
+)
+
+
+def load_ad_domains(path: Path) -> tuple[set[str], set[str]]:
+    suffixes: set[str] = set()
+    exact: set[str] = set()
+    for raw in path.read_text(encoding="utf-8", errors="replace").splitlines():
+        line = raw.strip().lower()
+        if not line or line.startswith("#"):
+            continue
+        if line.startswith("."):
+            suffixes.add(line[1:])
+        else:
+            exact.add(line)
+    return suffixes, exact
+
+
+def _rule_section(text: str) -> list[str]:
+    rules: list[str] = []
+    in_rule = False
+    for raw in text.splitlines():
+        line = raw.strip()
+        if line.startswith("[") and line.endswith("]"):
+            in_rule = line.lower() == "[rule]"
+            continue
+        if in_rule and line:
+            rules.append(line)
+    return rules
+
+
+def _expected_google_policy(text: str, host: str, suffixes: set[str], exact: set[str]) -> str:
+    """PROXY when an earlier non-ad rule already matches, otherwise REJECT if the ad list hits."""
+    prelude = text.split(BEGIN_MARK, 1)[0] + "\nFINAL,DIRECT\n"
+    if first_policy(prelude, host) == "PROXY":
+        return "PROXY"
+    if host in exact or _suffix_hit(host, suffixes):
+        return "REJECT"
+    return "PROXY"
+
+
+def audit_configs() -> None:
+    suffixes, exact = load_ad_domains(DIST / "ad-domain.list")
+    failures: list[str] = []
+    for name in AD_CONFIGS:
+        text = (ROOT / name).read_text(encoding="utf-8")
+        try:
+            assert_google_layout(name, text)
+        except SystemExit as exc:
+            failures.append(str(exc))
+            continue
+        if force_google_proxy(text) != text:
+            failures.append(f"{name} 再跑一次 Google 规则插入不稳定")
+        for line in _rule_section(text):
+            if line.startswith("#"):
+                continue
+            if RULE_SYNTAX_RE.match(line) is None:
+                failures.append(f"{name} 规则语法异常: {line[:180]}")
+        stripped = strip_marked_block(text.splitlines(), GOOGLE_PRELUDE_BEGIN, GOOGLE_PRELUDE_END)
+        stripped = strip_marked_block(stripped, GOOGLE_BEGIN, GOOGLE_END)
+        stripped_text = "\n".join(stripped) + "\n"
+        for line in _rule_section(stripped_text):
+            match = DIRECT_DOMAIN_RE.match(line)
+            if match is None or rule_is_google_direct(line):
+                continue
+            host = match.group("value").strip().lower()
+            for assume_cn in (False, True):
+                full = first_policy(
+                    text, host, ad_suffixes=suffixes, ad_exact=exact, assume_cn_ip=assume_cn
+                )
+                base = first_policy(
+                    stripped_text, host, ad_suffixes=suffixes, ad_exact=exact, assume_cn_ip=assume_cn
+                )
+                if full != base:
+                    failures.append(f"{name} 非 Google 直连被改写 {host} cn={assume_cn}: {base} -> {full}")
+        hosts = list(dict.fromkeys(GOOGLE_AUDIT_HOSTS + AD_AUDIT_HOSTS))
+        for host in hosts:
+            expected = _expected_google_policy(text, host, suffixes, exact)
+            for assume_cn in (False, True):
+                got = first_policy(
+                    text, host, ad_suffixes=suffixes, ad_exact=exact, assume_cn_ip=assume_cn
+                )
+                if got != expected:
+                    failures.append(f"{name} {host} cn={assume_cn}: 期望 {expected} 实际 {got}")
+                if expected == "PROXY" and got == "DIRECT":
+                    failures.append(f"{name} {host} 仍是 DIRECT")
+    if failures:
+        raise SystemExit("Google 规则校验失败:\n" + "\n".join(failures))
+    print("audit ok")
+
+
 def main(argv: list[str]) -> int:
     if "--self-test" in argv:
         self_test()
+        return 0
+    if "--audit" in argv:
+        self_test()
+        audit_configs()
         return 0
     self_test()
     loaded = fetch_inputs()
