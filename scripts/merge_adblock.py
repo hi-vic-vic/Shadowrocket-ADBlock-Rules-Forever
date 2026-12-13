@@ -17,6 +17,7 @@ Outputs:
   - dist/ad-domain.list          DOMAIN-SET referenced by the configs
   - dist/ad-rules.list           RULE-SET (IP-CIDR / URL-REGEX / user keywords)
   - dist/ad-allow.list           DIRECT exceptions, referenced only when needed
+  - dist/adguard-home.txt        DNS domain rules only
   - dist/stats.json
 """
 
@@ -829,6 +830,16 @@ def build(loaded: dict[str, tuple[str, str]]) -> dict:
     return stats
 
 
+def render_dns(suffix_lines, exact_lines, exceptions) -> str:
+    lines = ["! Title: Shadowrocket DNS (hi-vic-vic)",
+             "! Sources: blackmatrix7 Advertising + anti-AD + custom domains"]
+    lines.extend(f"||{item[1:]}^" for item in suffix_lines)
+    lines.extend(f"|{domain}^|" for domain in exact_lines)
+    for kind, domain in exceptions:
+        lines.append(f"@@||{domain}^" if kind == "DOMAIN-SUFFIX" else f"@@|{domain}^|")
+    return "\n".join(lines) + "\n"
+
+
 def write_outputs(suffixes, exact, kept_ips, regexes, user_keywords, excluded_keywords, exceptions, stats) -> None:
     suffix_lines = [f".{domain}" for domain, _src in sorted(suffixes)]
     exact_lines = sorted(exact)
@@ -842,6 +853,8 @@ def write_outputs(suffixes, exact, kept_ips, regexes, user_keywords, excluded_ke
     ]
     domain_text = "\n".join(domain_header + suffix_lines + exact_lines) + "\n"
     write_text(DIST / "ad-domain.list", domain_text)
+
+    write_text(DIST / "adguard-home.txt", render_dns(suffix_lines, exact_lines, exceptions))
 
     rule_lines = [
         "# Shadowrocket RULE-SET",
@@ -896,6 +909,10 @@ def write_configs(loaded: dict[str, tuple[str, str]], block: list[str]) -> None:
 
 
 def self_test() -> None:
+    dns = render_dns([".ads.test"], ["one.test"],
+                     [("DOMAIN", "safe.ads.test"), ("DOMAIN-SUFFIX", "ok.ads.test")])
+    assert dns.splitlines()[2:] == ["||ads.test^", "|one.test^|",
+                                    "@@|safe.ads.test^|", "@@||ok.ads.test^"]
     assert normalize_domain(".Example.COM.") == "example.com"
     assert normalize_domain("*.Ads.Example.com") == "ads.example.com"
     assert normalize_domain("com") is None

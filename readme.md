@@ -60,3 +60,13 @@ https://raw.githubusercontent.com/hi-vic-vic/Shadowrocket-ADBlock-Rules-Forever/
 ```
 
 HTTPS 上的 URL-REGEX 需要打开 MITM 才能看到路径。
+
+## AdGuard Home 订阅
+
+在「过滤器 → DNS 黑名单」中添加自定义列表，地址为
+
+```
+https://raw.githubusercontent.com/hi-vic-vic/Shadowrocket-ADBlock-Rules-Forever/release/dist/adguard-home.txt
+```
+
+每天随现有合并任务生成。后缀规则包含子域，精确规则只匹配该主机。保留合并后仍需的域名放行例外。IP 网段、URL 正则、关键词和代理规则均不导出。与其他 DNS 列表一起使用时，放行例外也可能影响其他列表。
