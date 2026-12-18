@@ -46342,7 +46342,6 @@
 ||click.mmosite.com^
 ||click.mmotoplay.com^
 ||click.moselo.com^
-||click.mz.simba.taobao.com^
 ||click.news.vans.com^
 ||click.newviralmobistore.com^
 ||click.nl.npr.org^

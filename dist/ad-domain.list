@@ -1,7 +1,7 @@
 # Shadowrocket DOMAIN-SET
 # 行首有点：匹配该域名及其子域名。行首无点：只匹配这一个主机名。
 # DOMAIN-SET,https://raw.githubusercontent.com/hi-vic-vic/Shadowrocket-ADBlock-Rules-Forever/release/dist/ad-domain.list,REJECT
-# suffix: 293165
+# suffix: 293164
 # exact: 14483
 # sources: blackmatrix7 Advertising_Domain + anti-AD anti-ad-surge2
 .0.avmarket.rs
@@ -46346,7 +46346,6 @@
 .click.mmosite.com
 .click.mmotoplay.com
 .click.moselo.com
-.click.mz.simba.taobao.com
 .click.news.vans.com
 .click.newviralmobistore.com
 .click.nl.npr.org
