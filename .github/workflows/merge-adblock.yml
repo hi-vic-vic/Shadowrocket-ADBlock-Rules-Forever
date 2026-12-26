@@ -2,6 +2,7 @@ name: Merge ad-block rules
 
 # 每天北京时间 08:00 从 johnshall/Shadowrocket-ADBlock-Rules-Forever 的 release
 # 拉取最新黑名单、白名单配置，保留其中的代理/直连规则，换成 dist/ 里的广告引用。
+# 合并后再把 Google 域名强制为代理：gvt 在广告拒绝之前，其余 Google 规则在广告拒绝之后、直连之前。
 # 内容没有变化时不产生空提交。
 on:
   schedule:
