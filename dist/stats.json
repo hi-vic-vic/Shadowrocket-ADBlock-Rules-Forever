@@ -20,7 +20,7 @@
       "domain_keyword_excluded": 278
     },
     "anti_ad_surge2": {
-      "domain_suffix": 104581,
+      "domain_suffix": 105430,
       "domain_exact": 0,
       "invalid": 0,
       "unsafe_suffix": 0,
@@ -44,8 +44,8 @@
     }
   },
   "dedupe": {
-    "duplicate_suffix": 80939,
-    "covered_by_parent_suffix": 2645,
+    "duplicate_suffix": 80985,
+    "covered_by_parent_suffix": 2644,
     "duplicate_exact": 0,
     "exact_covered_by_suffix": 1953,
     "ip": {
@@ -61,9 +61,9 @@
     }
   },
   "final": {
-    "domain_suffix": 294953,
+    "domain_suffix": 295757,
     "domain_exact": 14483,
-    "domain_total": 309436,
+    "domain_total": 310240,
     "ip": 486,
     "url_regex": 12,
     "user_keyword": 0,
@@ -71,7 +71,7 @@
     "keyword_excluded": 278,
     "domains_first_added_by": {
       "blackmatrix7": 288163,
-      "anti_ad": 21273,
+      "anti_ad": 22077,
       "extra_block": 0
     }
   },
@@ -80,6 +80,6 @@
     "url_regex": "只保留能锚定到具体广告域名的 URL-REGEX。纯路径片段（例如 /\\d+/resolve）丢弃。HTTPS 上的 URL-REGEX 需要 Shadowrocket 的 MITM 才会看得到路径。",
     "ip": "只使用 blackmatrix7 Advertising.list 和自定义额外名单里的 IP。保留全球单播地址，去掉私网、链路本地和 0.0.0.0/8，并删掉被更大网段盖住的小网段。blackmatrix7 的 IP 带 no-resolve。",
     "excluded_local_ads": "不并入 johnshall 的 sr_ad_only.conf，也不并入上游配置里原来的内联广告段。",
-    "config_order": "黑名单与国内外划分：DOMAIN-SET/RULE-SET 放在上游原来的广告段，手工 Proxy 仍在广告之前。白名单：引用放在直连/代理规则之前。"
+    "config_order": "黑名单与国内外划分：DOMAIN-SET/RULE-SET 放在上游原来的广告段，手工 Proxy 仍在广告之前。白名单：引用放在直连/代理规则之前。Google：gvt1/gvt2 在广告段之前，其余 Google 代理规则在广告拒绝之后、任何 DIRECT 与 GEOIP,CN 之前。doubleclick 等广告域名仍拒绝。"
   }
 }
